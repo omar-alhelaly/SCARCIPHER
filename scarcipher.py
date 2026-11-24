@@ -85,7 +85,7 @@ def print_banner():
     for line in BANNER.rstrip("\n").splitlines():
         print(red(line))
     print(grey("        Classical & Modern Cipher Toolkit  v" + VERSION))
-    print(grey("        " + CREDIT + "  Â·  " + LINKEDIN))
+    print(grey("        " + CREDIT + "  ·  " + LINKEDIN))
     print()
 
 
@@ -983,7 +983,7 @@ aes        --key (16/24/32 bytes), --mode, IV CBC  current standard
 def build_parser():
     p = argparse.ArgumentParser(
         prog="scarcipher",
-        description="SCARCIPHER - " + CREDIT + "  Â·  " + LINKEDIN,
+        description="SCARCIPHER - " + CREDIT + "  ·  " + LINKEDIN,
         formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("-v", "--version", action="store_true")
     sub = p.add_subparsers(dest="command")

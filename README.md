@@ -137,4 +137,4 @@ allowed to handle.
 
 ## Author
 
-Made by **Zenoth** â [LinkedIn](https://www.linkedin.com/in/omar-abdulaziz-a092b8373)
+Made by **Zenoth** — [LinkedIn](https://www.linkedin.com/in/omar-abdulaziz-a092b8373)

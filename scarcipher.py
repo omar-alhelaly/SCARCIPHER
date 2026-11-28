@@ -12,11 +12,12 @@ Made by Zenoth - https://www.linkedin.com/in/omar-abdulaziz-a092b8373
 import argparse
 import base64
 import binascii
+import os
 import json
 import secrets
 import sys
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 CREDIT = "Made by Zenoth"
 LINKEDIN = "https://www.linkedin.com/in/omar-abdulaziz-a092b8373"
 
@@ -449,10 +450,12 @@ def decode_input(text, fmt):
     if fmt == "text":
         return text.encode("utf-8")
     if fmt == "hex":
-        cleaned = "".join(text.split())
-        return bytes.fromhex(cleaned)
+        return _friendly_hex(text, "the input")
     if fmt == "base64":
-        return base64.b64decode("".join(text.split()), validate=True)
+        try:
+            return base64.b64decode("".join(text.split()), validate=True)
+        except binascii.Error:
+            raise ValueError("the input is not valid base64")
     raise ValueError("unknown input format " + fmt)
 
 
@@ -461,7 +464,12 @@ def encode_output(data, fmt):
         return data.hex()
     if fmt == "base64":
         return base64.b64encode(data).decode("ascii")
-    return data.decode("utf-8")
+    if fmt != "text":
+        raise ValueError("unknown output format '%s' (use text, hex or base64)" % fmt)
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError("the result is not valid UTF-8 text (wrong key/mode, or binary data). Use --out-format hex or base64")
 
 
 def printable_or_none(data):
@@ -644,22 +652,43 @@ def _fit_key(raw, size):
     return raw[:size]
 
 
-def make_key(algo, key_text, key_format, keybits=None):
+def _friendly_hex(text, what):
+    cleaned = "".join(text.split())
+    if cleaned[:2].lower() == "0x":
+        cleaned = cleaned[2:]
+    try:
+        return bytes.fromhex(cleaned)
+    except ValueError:
+        raise ValueError("%s is not valid hex (use only 0-9 a-f, an even number of digits)" % what)
+
+
+def make_key(algo, key_text, key_format, keybits=None, warnings=None):
+    if not key_text:
+        raise ValueError("a key is required (--key)")
     if key_format == "hex":
-        raw = bytes.fromhex("".join(key_text.split()))
+        raw = _friendly_hex(key_text, "the key")
         allowed = KEY_SIZES[algo]
         if len(raw) not in allowed:
             raise ValueError(
                 "%s key in hex must be exactly %s bytes" %
                 (algo.upper(), " or ".join(str(a) for a in allowed)))
         return raw
-    raw = (base64.b64decode(key_text) if key_format == "base64"
-           else key_text.encode("utf-8"))
-    if algo == "des":
-        return _fit_key(raw, 8)
-    if algo == "3des":
-        return _fit_key(raw, 24)
-    size = {128: 16, 192: 24, 256: 32}.get(keybits or 256, 32)
+    if key_format == "base64":
+        try:
+            raw = base64.b64decode("".join(key_text.split()), validate=True)
+        except binascii.Error:
+            raise ValueError("the key is not valid base64")
+    else:
+        raw = key_text.encode("utf-8")
+    if not raw:
+        raise ValueError("the key is empty")
+    size = 8 if algo == "des" else 24 if algo == "3des" else \
+        {128: 16, 192: 24, 256: 32}.get(keybits or 256, 32)
+    if warnings is not None:
+        if len(raw) < size:
+            warnings.append("key is %d bytes, zero-padded to %d: weak. Use a full-length hex key." % (len(raw), size))
+        elif len(raw) > size:
+            warnings.append("key is %d bytes, cut to the first %d bytes." % (len(raw), size))
     return _fit_key(raw, size)
 
 
@@ -746,7 +775,7 @@ def run_job(op, opts):
                 "format": "text", "warnings": warnings}
 
     key = make_key(algo, opts["key"], opts.get("key_format", "hex"),
-                   opts.get("keybits"))
+                   opts.get("keybits"), warnings)
     mode = opts.get("mode", "cbc")
     padding = opts.get("padding", "pkcs7")
     bs = BLOCK_SIZES[algo]
@@ -1008,7 +1037,7 @@ def build_parser():
                         default="pkcs7")
         sp.add_argument("--in-format", choices=["text", "hex", "base64"],
                         default="text")
-        sp.add_argument("--out-format", default=None)
+        sp.add_argument("--out-format", choices=["text", "hex", "base64"], default=None)
         sp.add_argument("-f", "--file", default="")
         sp.add_argument("-o", "--output", default="")
         sp.add_argument("--json", action="store_true")
@@ -1022,6 +1051,9 @@ def build_parser():
 def main(argv=None):
     global USE_COLOR
     argv = list(sys.argv[1:]) if argv is None else argv
+    if "--no-color" in argv or os.environ.get("NO_COLOR"):
+        USE_COLOR = False
+        argv = [x for x in argv if x != "--no-color"]
     if "-h" in argv or "--help" in argv:
         print_banner()
         sys.stdout.write(HELP_TEXT)
@@ -1070,8 +1102,12 @@ def main(argv=None):
         USE_COLOR = False
     input_text = args.input
     if args.file:
-        with open(args.file, "r", encoding="utf-8") as fh:
-            input_text = fh.read().strip()
+        try:
+            with open(args.file, "r", encoding="utf-8") as fh:
+                input_text = fh.read().strip()
+        except (OSError, UnicodeDecodeError) as exc:
+            err("cannot read %s: %s" % (args.file, getattr(exc, "strerror", None) or "not a UTF-8 text file"))
+            return 2
     elif input_text is None:
         if not sys.stdin.isatty():
             input_text = sys.stdin.read().strip()
@@ -1089,7 +1125,7 @@ def main(argv=None):
         if args.matrix:
             opts["matrix"] = parse_matrix(args.matrix)
         if args.iv:
-            opts["iv"] = bytes.fromhex("".join(args.iv.split()))
+            opts["iv"] = _friendly_hex(args.iv, "the IV")
         res = run_job(args.command, opts)
     except (ValueError, binascii.Error) as e:
         err(str(e))
@@ -1100,11 +1136,16 @@ def main(argv=None):
     else:
         print_result(res)
     if args.output:
-        with open(args.output, "w", encoding="utf-8") as fh:
-            fh.write(res["result"] + "\n")
+        try:
+            with open(args.output, "w", encoding="utf-8") as fh:
+                fh.write(res["result"] + "\n")
+        except OSError as exc:
+            err("cannot write %s: %s" % (args.output, exc.strerror or exc))
+            return 2
         ok("saved to " + args.output)
     return 0
 
 
 if __name__ == "__main__":
     sys.exit(main())
+

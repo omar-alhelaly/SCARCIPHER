@@ -12,10 +12,13 @@ Made by Zenoth - https://www.linkedin.com/in/omar-abdulaziz-a092b8373
 import argparse
 import base64
 import binascii
-import os
+import inspect
 import json
+import os
 import secrets
+import shutil
 import sys
+import textwrap
 
 VERSION = "1.1.0"
 CREDIT = "Made by Zenoth"
@@ -103,6 +106,205 @@ def err(msg):
 
 
 # ----------------------------------------------------------------------------
+# Step tracer: every stage of the real run records what it did
+# ----------------------------------------------------------------------------
+
+TRACER = None
+
+
+class Step:
+    """One stage of the real run: what it did and the value in and out."""
+
+    __slots__ = ("n", "title", "detail", "vin", "vout", "code")
+
+    def __init__(self, n, title, detail, vin, vout, code):
+        self.n = n
+        self.title = title
+        self.detail = list(detail or [])
+        self.vin = vin or ""
+        self.vout = vout or ""
+        self.code = code
+
+    def as_dict(self, with_code=False):
+        out = {"step": self.n, "title": self.title, "detail": list(self.detail),
+               "in": self.vin, "out": self.vout}
+        if with_code:
+            out["code"] = code_source(self.code)
+        return out
+
+
+class Tracer:
+    """Collects steps. Only the first block of a run is traced inside."""
+
+    def __init__(self, detail_blocks=1):
+        self.steps = []
+        self.detail_blocks = detail_blocks
+        self.in_detail = True
+        self.scratch = {}
+
+    def add(self, title, detail=None, vin=None, vout=None, code=None):
+        step = Step(len(self.steps) + 1, title, detail, vin, vout, code)
+        self.steps.append(step)
+        return step
+
+    def begin_block(self, index):
+        self.in_detail = index < self.detail_blocks
+
+
+def _t(title, detail=None, vin=None, vout=None, code=None):
+    if TRACER is None:
+        return None
+    return TRACER.add(title, detail, vin, vout, code)
+
+
+def _td():
+    """True when the tracer is on and wants the inside of a block cipher."""
+    return TRACER is not None and TRACER.in_detail
+
+
+def fmt_hex(data, show=16):
+    """Hex for a value inside a step box, cut short but with the real size."""
+    if data is None:
+        return "-"
+    if not data:
+        return "(empty)"
+    if len(data) <= show:
+        return data.hex() + "  (%d B)" % len(data)
+    return data.hex()[:show * 2] + "..  (%d B)" % len(data)
+
+
+def fmt_text(text, show=52):
+    if text is None:
+        return "-"
+    t = text.replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t")
+    if len(t) > show:
+        t = t[:show] + "..."
+    return '"%s"  (%d chars)' % (t, len(text))
+
+
+def fmt_state(state):
+    return " ".join("%02x" % b for b in state)
+
+
+def fmt_matrix(matrix):
+    return " | ".join(", ".join("%d" % v for v in row) for row in matrix)
+
+
+def code_source(fn):
+    if fn is None:
+        return "(no single function does this step)"
+    try:
+        src = inspect.getsource(fn)
+    except (OSError, TypeError):
+        return "(source not available: the tool is not running from its .py file)"
+    return textwrap.dedent(src).rstrip()
+
+
+def _func_label(fn):
+    if fn is None:
+        return "the engine"
+    return getattr(fn, "__name__", str(fn)) + "()"
+
+
+def _term_width(default=74):
+    try:
+        cols = shutil.get_terminal_size((default, 24)).columns
+    except Exception:
+        cols = default
+    return max(48, min(96, cols - 2))
+
+
+def _box_lines(label, text, inner):
+    """Wrap one box line, hanging the continuation under the label."""
+    avail = max(12, inner - len(label))
+    parts = textwrap.wrap(str(text), avail, subsequent_indent=" " * len(label),
+                          break_long_words=True, break_on_hyphens=False) or [""]
+    out = []
+    for k, part in enumerate(parts):
+        out.append((label if k == 0 else "") + part)
+    return out
+
+
+def render_diagram(steps, width=None, color=False):
+    """Draw the trace as boxes joined by arrows. Returns plain text lines."""
+    w = width or _term_width()
+    inner = w - 4
+    if color is None:
+        color = USE_COLOR
+    lines = []
+    for i, step in enumerate(steps):
+        head = " %d. %s " % (step.n, step.title)
+        if len(head) > inner - 4:
+            head = head[:inner - 7] + "... "
+        fill = "─" * (inner + 1 - len(head))
+        if color:
+            lines.append(grey("┌─") + bred(head) + grey(fill + "┐"))
+        else:
+            lines.append("┌─" + head + fill + "┐")
+        body = []
+        if step.vin:
+            body.extend(_box_lines("in  : ", step.vin, inner))
+        for d in step.detail:
+            body.extend(_box_lines("      ", d, inner))
+        if step.vout:
+            body.extend(_box_lines("out : ", step.vout, inner))
+        for part in body:
+            if color:
+                lines.append(grey("│ ") + white(part.ljust(inner)) + grey(" │"))
+            else:
+                lines.append("│ " + part.ljust(inner) + " │")
+        if color:
+            lines.append(grey("└" + "─" * (w - 2) + "┘"))
+        else:
+            lines.append("└" + "─" * (w - 2) + "┘")
+        if i != len(steps) - 1:
+            pad = " " * (w // 2 - 1)
+            tail = " " * (w - len(pad) - 1)
+            lines.append(pad + (red("▼") if color else "▼") + tail)
+    return lines
+
+
+def print_explanation(res, show_code=False, width=None):
+    """Print the step-by-step trace of the run that just happened."""
+    steps = res.get("_steps") or []
+    if not steps:
+        return
+    print()
+    print(bred("== How it worked, step by step =="))
+    line = grey("algorithm : ") + white(res["algorithm"].upper())
+    line += grey("   operation : ") + white(res["operation"])
+    if res.get("mode"):
+        line += grey("   mode : ") + white(res["mode"].upper())
+    print(line)
+    print()
+    for ln in render_diagram(steps, width, color=USE_COLOR):
+        print(ln)
+    print()
+    if not show_code:
+        print(grey("  add --explain-code to see the code behind each step"))
+        print()
+        return
+    print(bred("== The code behind each step =="))
+    seen = {}
+    for step in steps:
+        print()
+        label = _func_label(step.code)
+        key = id(step.code) if step.code is not None else None
+        if key is not None and key in seen:
+            print(grey("  step %d - %s   ->   %s (same code as step %d)"
+                       % (step.n, step.title, label, seen[key])))
+            continue
+        if key is not None:
+            seen[key] = step.n
+        print(grey("  step %d - %s   ->   %s" % (step.n, step.title, label)))
+        src_lines = code_source(step.code).splitlines()
+        for ln in src_lines[:60]:
+            print("    " + ln)
+        if len(src_lines) > 60:
+            print(grey("    ... %d more lines" % (len(src_lines) - 60)))
+    print()
+
+# ----------------------------------------------------------------------------
 # DES (FIPS 46-3) implemented from scratch. Educational: DES is broken.
 # ----------------------------------------------------------------------------
 
@@ -180,12 +382,20 @@ def _permute(value, table, in_bits):
 def _des_f(r32, k48):
     x = _permute(r32, _E, 32) ^ k48
     out = 0
+    sbox_out = [] if TRACER is not None else None
     for i in range(8):
         six = (x >> (42 - 6 * i)) & 0x3F
         row = ((six & 0x20) >> 4) | (six & 0x01)
         coln = (six >> 1) & 0x0F
-        out = (out << 4) | _SBOX[i][row][coln]
-    return _permute(out, _P, 32)
+        val = _SBOX[i][row][coln]
+        if sbox_out is not None:
+            sbox_out.append("%X" % val)
+        out = (out << 4) | val
+    p = _permute(out, _P, 32)
+    if TRACER is not None:
+        TRACER.scratch = {"expand": _permute(r32, _E, 32), "x": x,
+                          "sbox": " ".join(sbox_out), "p": p}
+    return p
 
 
 def _des_subkeys(key8):
@@ -202,18 +412,68 @@ def _des_subkeys(key8):
 
 def _des_block(block8, subkeys, decrypt=False):
     b = _permute(int.from_bytes(block8, "big"), _IP, 64)
+    if _td():
+        _t("Initial permutation (IP)",
+           ["the 64 bits of the block are reordered by the IP table"],
+           vin=block8.hex(), vout="%016x" % b, code=_des_block)
     l = (b >> 32) & 0xFFFFFFFF
     r = b & 0xFFFFFFFF
-    for k in (reversed(subkeys) if decrypt else subkeys):
-        l, r = r, l ^ _des_f(r, k)
-    return _permute((r << 32) | l, _FP, 64).to_bytes(8, "big")
+    if _td():
+        _t("Split into a left and a right half",
+           ["the 16 rounds work on two 32-bit halves"],
+           vin="%016x" % b, vout="L = %08x   R = %08x" % (l, r), code=_des_block)
+    for i, k in enumerate(reversed(subkeys) if decrypt else subkeys, 1):
+        new_l = r
+        new_r = l ^ _des_f(r, k)
+        if _td() and i == 1:
+            sc = TRACER.scratch
+            _t("Round 1 of 16 (the Feistel step)",
+               ["1. expand R from 32 to 48 bits with the E table",
+                "2. XOR the result with subkey K1",
+                "3. eight S-boxes turn 6 bits into 4 bits each (48 -> 32)",
+                "4. the P table reorders those 32 bits",
+                "expanded R : %012x" % sc["expand"],
+                "XOR with K1: %012x" % sc["x"],
+                "S-box out  : %s" % sc["sbox"],
+                "f(R, K1)   : %08x" % sc["p"]],
+               vin="R = %08x   K1 = %012x" % (r, k),
+               vout="L' = %08x   R' = %08x" % (new_l, new_r), code=_des_block)
+        l, r = new_l, new_r
+    if _td():
+        _t("Rounds 2 to 16",
+           ["the same four moves each round, with the next subkey K2..K16",
+            "the halves swap every round, so 16 rounds end with 16 swaps"],
+           vin="K2 .. K16", vout="L = %08x   R = %08x" % (l, r), code=_des_block)
+    out = _permute((r << 32) | l, _FP, 64).to_bytes(8, "big")
+    if _td():
+        _t("Final permutation (IP^-1)",
+           ["put the halves back as R then L, then undo the IP reordering"],
+           vin="%016x" % ((r << 32) | l), vout=out.hex(), code=_des_block)
+    return out
 
 
 def des_encrypt_block(block8, key8):
+    if _td():
+        ks = _des_subkeys(key8)
+        _t("Build the 16 subkeys",
+           ["PC-1 keeps 56 of the 64 key bits, then 16 left rotations and"
+            " PC-2 pick 48 bits per round",
+            "K1  = %012x" % ks[0], "K2  = %012x" % ks[1],
+            "K16 = %012x" % ks[-1]],
+           vin=key8.hex(), vout="16 subkeys of 48 bits", code=_des_subkeys)
+        return _des_block(block8, ks, decrypt=False)
     return _des_block(block8, _des_subkeys(key8), decrypt=False)
 
 
 def des_decrypt_block(block8, key8):
+    if _td():
+        ks = _des_subkeys(key8)
+        _t("Build the 16 subkeys",
+           ["the same key schedule as encryption; decryption uses them in"
+            " the opposite order",
+            "K1  = %012x" % ks[0], "K16 = %012x" % ks[-1]],
+           vin=key8.hex(), vout="16 subkeys of 48 bits", code=_des_subkeys)
+        return _des_block(block8, ks, decrypt=True)
     return _des_block(block8, _des_subkeys(key8), decrypt=True)
 
 
@@ -227,16 +487,59 @@ def triple_des_keys(key):
 
 def tdes_encrypt_block(block8, key):
     k1, k2, k3 = triple_des_keys(key)
+    detail = _td()
+    if detail:
+        TRACER.in_detail = False
+        _t("Split the key into three DES keys",
+           ["a 16-byte key gives K1, K2, K1; a 24-byte key gives K1, K2, K3",
+            "K1 = %s   K2 = %s   K3 = %s" % (k1.hex(), k2.hex(), k3.hex())],
+           vin=key.hex(), vout="%d bytes -> 3 x 8 bytes" % len(key),
+           code=triple_des_keys)
     b = _des_block(block8, _des_subkeys(k1), decrypt=False)
+    if detail:
+        _t("Stage 1: DES encrypt with K1",
+           ["a full 16-round DES pass over the block"],
+           vin=block8.hex(), vout=b.hex(), code=tdes_encrypt_block)
     b = _des_block(b, _des_subkeys(k2), decrypt=True)
-    return _des_block(b, _des_subkeys(k3), decrypt=False)
+    if detail:
+        _t("Stage 2: DES DECRYPT with K2",
+           ["the middle pass runs backwards: that is the E-D-E in 3DES"],
+           vin="(stage 1 out)", vout=b.hex(), code=tdes_encrypt_block)
+    b = _des_block(b, _des_subkeys(k3), decrypt=False)
+    if detail:
+        _t("Stage 3: DES encrypt with K3",
+           ["when K1 = K2 = K3 the three passes cancel out and 3DES is"
+            " exactly DES"],
+           vin="(stage 2 out)", vout=b.hex(), code=tdes_encrypt_block)
+        TRACER.in_detail = True
+    return b
 
 
 def tdes_decrypt_block(block8, key):
     k1, k2, k3 = triple_des_keys(key)
+    detail = _td()
+    if detail:
+        TRACER.in_detail = False
+        _t("Split the key into three DES keys",
+           ["decryption runs the three stages in the opposite order",
+            "K1 = %s   K2 = %s   K3 = %s" % (k1.hex(), k2.hex(), k3.hex())],
+           vin=key.hex(), vout="%d bytes -> 3 x 8 bytes" % len(key),
+           code=triple_des_keys)
     b = _des_block(block8, _des_subkeys(k3), decrypt=True)
+    if detail:
+        _t("Stage 1: DES decrypt with K3", ["undo the last encryption pass"],
+           vin=block8.hex(), vout=b.hex(), code=tdes_decrypt_block)
     b = _des_block(b, _des_subkeys(k2), decrypt=False)
-    return _des_block(b, _des_subkeys(k1), decrypt=True)
+    if detail:
+        _t("Stage 2: DES encrypt with K2", ["undo the middle (backwards) pass"],
+           vin="(stage 1 out)", vout=b.hex(), code=tdes_decrypt_block)
+    b = _des_block(b, _des_subkeys(k1), decrypt=True)
+    if detail:
+        _t("Stage 3: DES decrypt with K1", ["undo the first encryption pass"],
+           vin="(stage 2 out)", vout=b.hex(), code=tdes_decrypt_block)
+        TRACER.in_detail = True
+    return b
+
 
 # ----------------------------------------------------------------------------
 # AES (FIPS 197) implemented from scratch. S-boxes are computed, not copied.
@@ -351,29 +654,120 @@ def _aes_inv_mix_columns(s):
 
 def aes_encrypt_block(block16, key):
     rks, nr = _aes_key_expansion(key)
+    if _td():
+        _t("Key expansion",
+           ["the %d-byte key becomes %d round keys of 16 bytes each"
+            % (len(key), nr + 1),
+            "round key 0  : %s" % fmt_state(rks[0]),
+            "round key %d : %s" % (nr, fmt_state(rks[nr]))],
+           vin=key.hex(), vout="%d round keys" % (nr + 1),
+           code=_aes_key_expansion)
     s = [block16[i] ^ rks[0][i] for i in range(16)]
+    if _td():
+        _t("AddRoundKey 0 (XOR the block with round key 0)",
+           ["the block is XORed byte by byte with the first round key"],
+           vin=block16.hex(), vout=fmt_state(s), code=aes_encrypt_block)
     for rnd in range(1, nr):
-        s = [_AES_SBOX[b] for b in s]
-        _aes_shift_rows(s)
-        _aes_mix_columns(s)
-        s = [s[i] ^ rks[rnd][i] for i in range(16)]
-    s = [_AES_SBOX[b] for b in s]
-    _aes_shift_rows(s)
-    s = [s[i] ^ rks[nr][i] for i in range(16)]
+        before = fmt_state(s)
+        sb = [_AES_SBOX[b] for b in s]
+        sr = list(sb)
+        _aes_shift_rows(sr)
+        mc = list(sr)
+        _aes_mix_columns(mc)
+        s = [mc[i] ^ rks[rnd][i] for i in range(16)]
+        if _td() and rnd == 1:
+            _t("Round 1 - SubBytes",
+               ["every byte is replaced through the S-box (built in GF(2^8),"
+                " not copied from a table)"],
+               vin=before, vout=fmt_state(sb), code=aes_encrypt_block)
+            _t("Round 1 - ShiftRows",
+               ["row 0 stays, row 1 shifts left 1, row 2 by 2, row 3 by 3"],
+               vin=fmt_state(sb), vout=fmt_state(sr), code=aes_encrypt_block)
+            _t("Round 1 - MixColumns",
+               ["each column is multiplied by a fixed matrix in GF(2^8), so"
+                " every byte spreads into its whole column"],
+               vin=fmt_state(sr), vout=fmt_state(mc), code=aes_encrypt_block)
+            _t("Round 1 - AddRoundKey",
+               ["XOR byte by byte with round key 1",
+                "round key 1: %s" % fmt_state(rks[rnd])],
+               vin=fmt_state(mc), vout=fmt_state(s), code=aes_encrypt_block)
+    if _td() and nr > 2:
+        _t("Rounds 2 to %d" % (nr - 1),
+           ["the same four moves (SubBytes, ShiftRows, MixColumns,"
+            " AddRoundKey) with round keys 2..%d" % (nr - 1),
+            "state after those rounds: %s" % fmt_state(s)],
+           vin="round keys 2..%d" % (nr - 1), vout=fmt_state(s),
+           code=aes_encrypt_block)
+    before = fmt_state(s)
+    sb = [_AES_SBOX[b] for b in s]
+    sr = list(sb)
+    _aes_shift_rows(sr)
+    s = [sr[i] ^ rks[nr][i] for i in range(16)]
+    if _td():
+        _t("Final round %d (no MixColumns)" % nr,
+           ["SubBytes, ShiftRows, then XOR with the last round key"],
+           vin=before, vout=fmt_state(s), code=aes_encrypt_block)
+        _t("AES block done",
+           ["the 16-byte state is the ciphertext block"],
+           vin=fmt_state(s), vout=bytes(s).hex(), code=aes_encrypt_block)
     return bytes(s)
 
 
 def aes_decrypt_block(block16, key):
     rks, nr = _aes_key_expansion(key)
+    if _td():
+        _t("Key expansion",
+           ["the %d-byte key becomes %d round keys; decryption uses them"
+            " from the last to the first" % (len(key), nr + 1),
+            "round key %d : %s" % (nr, fmt_state(rks[nr]))],
+           vin=key.hex(), vout="%d round keys" % (nr + 1),
+           code=_aes_key_expansion)
     s = [block16[i] ^ rks[nr][i] for i in range(16)]
+    if _td():
+        _t("AddRoundKey %d (XOR the block with the last round key)" % nr,
+           ["decryption starts from the end of the key schedule"],
+           vin=block16.hex(), vout=fmt_state(s), code=aes_decrypt_block)
     for rnd in range(nr - 1, 0, -1):
-        _aes_inv_shift_rows(s)
-        s = [_AES_INV_SBOX[b] for b in s]
-        s = [s[i] ^ rks[rnd][i] for i in range(16)]
-        _aes_inv_mix_columns(s)
-    _aes_inv_shift_rows(s)
-    s = [_AES_INV_SBOX[b] for b in s]
-    s = [s[i] ^ rks[0][i] for i in range(16)]
+        before = fmt_state(s)
+        sr = list(s)
+        _aes_inv_shift_rows(sr)
+        sb = [_AES_INV_SBOX[b] for b in sr]
+        ar = [sb[i] ^ rks[rnd][i] for i in range(16)]
+        mc = list(ar)
+        _aes_inv_mix_columns(mc)
+        s = mc
+        if _td() and rnd == nr - 1:
+            _t("Round %d - InvShiftRows" % rnd,
+               ["row 0 stays, row 1 shifts right 1, row 2 by 2, row 3 by 3"],
+               vin=before, vout=fmt_state(sr), code=aes_decrypt_block)
+            _t("Round %d - InvSubBytes" % rnd,
+               ["every byte is replaced through the inverse S-box"],
+               vin=fmt_state(sr), vout=fmt_state(sb), code=aes_decrypt_block)
+            _t("Round %d - AddRoundKey" % rnd,
+               ["XOR with round key %d" % rnd],
+               vin=fmt_state(sb), vout=fmt_state(ar), code=aes_decrypt_block)
+            _t("Round %d - InvMixColumns" % rnd,
+               ["undo the column mixing with the inverse matrix"],
+               vin=fmt_state(ar), vout=fmt_state(mc), code=aes_decrypt_block)
+    if _td() and nr > 2:
+        _t("Rounds %d down to 1" % (nr - 1),
+           ["the same four inverse moves with round keys %d..1"
+            % (nr - 1),
+            "state after those rounds: %s" % fmt_state(s)],
+           vin="round keys %d..1" % (nr - 1), vout=fmt_state(s),
+           code=aes_decrypt_block)
+    before = fmt_state(s)
+    sr = list(s)
+    _aes_inv_shift_rows(sr)
+    sb = [_AES_INV_SBOX[b] for b in sr]
+    s = [sb[i] ^ rks[0][i] for i in range(16)]
+    if _td():
+        _t("Final round (no InvMixColumns)",
+           ["InvShiftRows, InvSubBytes, then XOR with round key 0"],
+           vin=before, vout=fmt_state(s), code=aes_decrypt_block)
+        _t("AES block done",
+           ["the 16-byte state is the plaintext block"],
+           vin=fmt_state(s), vout=bytes(s).hex(), code=aes_decrypt_block)
     return bytes(s)
 
 
@@ -425,24 +819,62 @@ def block_crypt(data, algo, key, mode, iv, decrypt):
     if len(data) % bs:
         raise ValueError("Data length must be a multiple of %d bytes" % bs)
     fn = dec if decrypt else enc
+    nblocks = len(data) // bs
     out = []
     if mode == "ecb":
-        for i in range(0, len(data), bs):
-            out.append(fn(data[i:i + bs], key))
+        for i in range(nblocks):
+            block = data[i * bs:(i + 1) * bs]
+            if TRACER is not None:
+                TRACER.begin_block(i)
+            res = fn(block, key)
+            if TRACER is not None and i > 0:
+                _t("Block %d of %d - ECB %s"
+                   % (i + 1, nblocks, "decrypt" if decrypt else "encrypt"),
+                   ["ECB has no chaining: this block is processed on its own,"
+                    " which is why equal blocks give equal ciphertext"],
+                   vin=fmt_hex(block), vout=fmt_hex(res), code=block_crypt)
+            out.append(res)
     else:
         if iv is None or len(iv) != bs:
             raise ValueError("CBC mode needs an IV of %d bytes" % bs)
         prev = iv
-        for i in range(0, len(data), bs):
-            block = data[i:i + bs]
+        for i in range(nblocks):
+            block = data[i * bs:(i + 1) * bs]
+            source = "the IV" if i == 0 else "ciphertext block %d" % i
+            if TRACER is not None:
+                TRACER.begin_block(i)
             if decrypt:
-                out.append(dec(block, key))
-                out[-1] = bytes(a ^ b for a, b in zip(out[-1], prev))
+                raw = dec(block, key)
+                res = bytes(a ^ b for a, b in zip(raw, prev))
+                if TRACER is not None:
+                    if i > 0:
+                        _t("Block %d of %d - decrypt the block"
+                           % (i + 1, nblocks),
+                           ["the same block cipher as block 1, new input"],
+                           vin=fmt_hex(block), vout=fmt_hex(raw),
+                           code=block_crypt)
+                    _t("Block %d of %d - XOR with %s" % (i + 1, nblocks, source),
+                       ["undo the chaining: XOR the decrypted block with %s"
+                        % source],
+                       vin="%s ^ %s" % (fmt_hex(raw), fmt_hex(prev)),
+                       vout=fmt_hex(res), code=block_crypt)
                 prev = block
             else:
                 x = bytes(a ^ b for a, b in zip(block, prev))
-                prev = enc(x, key)
-                out.append(prev)
+                if TRACER is not None:
+                    _t("Block %d of %d - XOR with %s" % (i + 1, nblocks, source),
+                       ["chaining makes every block depend on all the blocks"
+                        " before it"],
+                       vin="%s ^ %s" % (fmt_hex(block), fmt_hex(prev)),
+                       vout=fmt_hex(x), code=block_crypt)
+                res = enc(x, key)
+                if TRACER is not None and i > 0:
+                    _t("Block %d of %d - encrypt the XORed block"
+                       % (i + 1, nblocks),
+                       ["the same block cipher as block 1, new input"],
+                       vin=fmt_hex(x), vout=fmt_hex(res), code=block_crypt)
+                prev = res
+            out.append(res)
     return b"".join(out)
 
 
@@ -489,17 +921,41 @@ def printable_or_none(data):
 def caesar(text, shift, decrypt=False):
     if not 1 <= shift <= 25:
         raise ValueError("Caesar shift must be between 1 and 25")
+    _t("Check the shift",
+       ["the shift has to be a whole number from 1 to 25",
+        "shift = %d, so the run continues" % shift],
+       vin="shift = %d" % shift, vout="valid", code=caesar)
+    applied = -shift if decrypt else shift
     if decrypt:
-        shift = -shift
+        _t("Turn the shift around for decryption",
+           ["decrypting is encrypting by -%d: the alphabet is walked backwards" % shift],
+           vin="+%d" % shift, vout="%+d" % applied, code=caesar)
     out = []
+    shown = []
     for ch in text:
         if "a" <= ch <= "z":
-            out.append(chr((ord(ch) - 97 + shift) % 26 + 97))
+            new = chr((ord(ch) - 97 + applied) % 26 + 97)
         elif "A" <= ch <= "Z":
-            out.append(chr((ord(ch) - 65 + shift) % 26 + 65))
+            new = chr((ord(ch) - 65 + applied) % 26 + 65)
         else:
-            out.append(ch)
-    return "".join(out)
+            new = ch
+        if TRACER is not None and len(shown) < 6:
+            if ch == new:
+                shown.append("%r -> %r  (not a letter, copied as it is)" % (ch, new))
+            else:
+                base = 97 if "a" <= ch <= "z" else 65
+                shown.append("%s  %d %+d = %d -> %s"
+                             % (ch, ord(ch) - base, applied,
+                                (ord(ch) - base + applied) % 26, new))
+        out.append(new)
+    result = "".join(out)
+    if TRACER is not None:
+        more = ["... %d characters in total" % len(text)] if len(text) > 6 else []
+        _t("Walk every character and shift the letters",
+           ["A-Z and a-z move %+d places around the alphabet (mod 26);"
+            " anything else is copied" % applied] + shown + more,
+           vin=fmt_text(text), vout=fmt_text(result), code=caesar)
+    return result
 
 
 def _playfair_square(keyword, ij):
@@ -547,22 +1003,58 @@ def playfair(text, keyword, ij="i", decrypt=False):
     if not keyword or not any(ch.isalpha() for ch in keyword):
         raise ValueError("Playfair needs a keyword with letters")
     square = _playfair_square(keyword, ij)
+    if TRACER is not None:
+        dropped = "J" if ij == "i" else "I"
+        _t("Build the 5x5 square",
+           ["the keyword goes in first (repeated letters dropped), then the"
+            " rest of the alphabet",
+            "%s is left out of the square (the I/J rule)" % dropped,
+            "   ".join("".join(row) for row in square)],
+           vin="keyword = %r" % keyword, vout="25 letters in a 5x5 grid",
+           code=_playfair_square)
+    pairs = _playfair_prepare(text, ij)
+    if TRACER is not None:
+        shown = ["   ".join("".join(p) for p in pairs[:10])]
+        more = ["... %d digraphs in total" % len(pairs)] if len(pairs) > 10 else []
+        _t("Cut the text into digraphs",
+           ["letters only, uppercased, %s merged into %s"
+            % ("J" if ij == "i" else "I", "I" if ij == "i" else "J"),
+            "a doubled letter or a single leftover letter gets X (or Q)"
+            " as filler"] + shown + more,
+           vin=fmt_text(text), vout="%d digraphs" % len(pairs),
+           code=_playfair_prepare)
     out = []
-    for a, b in _playfair_prepare(text, ij):
+    rules = []
+    for a, b in pairs:
         r1, c1 = _playfair_pos(square, a)
         r2, c2 = _playfair_pos(square, b)
         if r1 == r2:
             step = -1 if decrypt else 1
-            out.append(square[r1][(c1 + step) % 5])
-            out.append(square[r2][(c2 + step) % 5])
+            x = square[r1][(c1 + step) % 5]
+            y = square[r2][(c2 + step) % 5]
+            rule = "same row, one step %s" % ("back" if decrypt else "right")
         elif c1 == c2:
             step = -1 if decrypt else 1
-            out.append(square[(r1 + step) % 5][c1])
-            out.append(square[(r2 + step) % 5][c2])
+            x = square[(r1 + step) % 5][c1]
+            y = square[(r2 + step) % 5][c2]
+            rule = "same column, one step %s" % ("up" if decrypt else "down")
         else:
-            out.append(square[r1][c2])
-            out.append(square[r2][c1])
-    return "".join(out)
+            x = square[r1][c2]
+            y = square[r2][c1]
+            rule = "rectangle, keep rows and swap columns"
+        out.append(x)
+        out.append(y)
+        if TRACER is not None and len(rules) < 8:
+            rules.append("%s%s (%d,%d)(%d,%d) %s -> %s%s"
+                         % (a, b, r1, c1, r2, c2, rule, x, y))
+    result = "".join(out)
+    if TRACER is not None:
+        more = ["... %d digraphs in total" % len(pairs)] if len(pairs) > 8 else []
+        _t("Apply one of three rules to each digraph",
+           ["same row: shift right  |  same column: shift down  |"
+            "  otherwise: take the other two corners"] + rules + more,
+           vin="%d digraphs" % len(pairs), vout=fmt_text(result), code=playfair)
+    return result
 
 
 def _mat_det(m):
@@ -615,18 +1107,60 @@ def _mat_inv_mod26(m):
 def hill(text, matrix, decrypt=False):
     det = hill_check_matrix(matrix)
     n = len(matrix)
+    if TRACER is not None:
+        _t("Check the key matrix",
+           ["the matrix has to be invertible mod 26, otherwise decryption"
+            " is impossible",
+            "det = %d, gcd(%d, 26) = 1, so it is invertible" % (det, det),
+            "matrix: " + fmt_matrix(matrix)],
+           vin="%dx%d matrix" % (n, n), vout="det = %d, invertible" % det,
+           code=hill_check_matrix)
     m = _mat_inv_mod26(matrix) if decrypt else [row[:] for row in matrix]
+    if TRACER is not None and decrypt:
+        _t("Invert the matrix mod 26",
+           ["decryption multiplies by the inverse matrix",
+            "inverse: " + fmt_matrix(m)],
+           vin=fmt_matrix(matrix), vout=fmt_matrix(m), code=_mat_inv_mod26)
     nums = [ord(ch) - 65 for ch in text.upper() if ch.isalpha()]
     if not nums:
         raise ValueError("Hill needs at least one letter of input")
+    if TRACER is not None:
+        shown = " ".join(str(v) for v in nums[:16])
+        if len(nums) > 16:
+            shown += " ..."
+        _t("Turn the letters into numbers",
+           ["A=0, B=1, ... Z=25; anything that is not a letter is dropped",
+            "numbers: " + shown],
+           vin=fmt_text(text), vout="%d numbers" % len(nums), code=hill)
+    padded = 0
     while len(nums) % n:
         nums.append(23)  # pad with X
+        padded += 1
+    if TRACER is not None and padded:
+        _t("Pad with X to fill the last block",
+           ["the input has to be a multiple of %d numbers; %d X added"
+            " (X = 23)" % (n, padded)],
+           vin="%d numbers" % (len(nums) - padded),
+           vout="%d numbers" % len(nums), code=hill)
     out = []
+    shown = []
     for i in range(0, len(nums), n):
         block = nums[i:i + n]
-        for r in range(n):
-            out.append(chr(sum(m[r][c] * block[c] for c in range(n)) % 26 + 65))
-    return "".join(out)
+        vals = [sum(m[r][c] * block[c] for c in range(n)) % 26 for r in range(n)]
+        out.extend(chr(v + 65) for v in vals)
+        if TRACER is not None and len(shown) < 4:
+            shown.append("%s x matrix = %s -> %s"
+                         % (block, vals, "".join(chr(v + 65) for v in vals)))
+    result = "".join(out)
+    if TRACER is not None:
+        blocks = len(nums) // n
+        more = ["... %d blocks in total" % blocks] if blocks > 4 else []
+        _t("Multiply each block by the matrix mod 26",
+           ["each group of %d numbers is one block; every output number is"
+            " one row of the matrix times that block" % n] + shown + more,
+           vin="%d block%s" % (blocks, "" if blocks == 1 else "s"),
+           vout=fmt_text(result), code=hill)
+    return result
 
 
 def parse_matrix(spec):
@@ -757,11 +1291,31 @@ ECB_NOTE = "ECB mode leaks patterns: educational only, use CBC or better"
 
 def run_job(op, opts):
     """op is 'encrypt' or 'decrypt'; opts is a dict of parameters."""
+    global TRACER
+    tracer = Tracer() if opts.get("explain") else None
+    TRACER = tracer
+    try:
+        res = _run_job_inner(op, opts)
+    finally:
+        TRACER = None
+    if tracer is not None:
+        with_code = bool(opts.get("explain_code"))
+        res["trace"] = [s.as_dict(with_code) for s in tracer.steps]
+        res["diagram"] = render_diagram(tracer.steps)
+        res["_steps"] = tracer.steps
+    return res
+
+
+def _run_job_inner(op, opts):
     algo = opts["algo"]
     decrypt = op == "decrypt"
     warnings = []
     if algo in ("caesar", "playfair", "hill"):
         raw = opts["input_text"]
+        if TRACER is not None:
+            _t("Read the input text",
+               ["the classical ciphers work on letters only"],
+               vin="text", vout=fmt_text(raw))
         if algo == "caesar":
             result = caesar(raw, opts["shift"], decrypt)
             warnings.append(CLASSICAL_NOTE)
@@ -771,11 +1325,22 @@ def run_job(op, opts):
         else:
             result = hill(raw, opts["matrix"], decrypt)
             warnings.append(CLASSICAL_NOTE)
+        if TRACER is not None:
+            _t("Hand back the result",
+               ["the output is plain letters, so nothing is encoded"],
+               vin="letters", vout=fmt_text(result))
         return {"algorithm": algo, "operation": op, "result": result,
                 "format": "text", "warnings": warnings}
 
     key = make_key(algo, opts["key"], opts.get("key_format", "hex"),
                    opts.get("keybits"), warnings)
+    if TRACER is not None:
+        _t("Set up the key",
+           ["%s key size is %d bytes; the key text is read as %s"
+            % (algo.upper(), len(key), opts.get("key_format", "hex")),
+            "key: " + key.hex()],
+           vin="--key-format %s" % opts.get("key_format", "hex"),
+           vout="%d bytes" % len(key), code=make_key)
     mode = opts.get("mode", "cbc")
     padding = opts.get("padding", "pkcs7")
     bs = BLOCK_SIZES[algo]
@@ -789,16 +1354,51 @@ def run_job(op, opts):
     if iv is not None and len(iv) != bs:
         raise ValueError("IV must be %d bytes (%d hex chars)" % (bs, bs * 2))
     data = decode_input(opts["input_text"], opts.get("in_format", "text"))
+    if TRACER is not None:
+        _t("Read the input",
+           ["input format %s: the text is turned into the bytes the cipher"
+            " works on" % opts.get("in_format", "text")],
+           vin=fmt_text(opts["input_text"]), vout=fmt_hex(data),
+           code=decode_input)
+        if iv is not None:
+            _t("Set the IV",
+               ["CBC starts from an IV; a fresh random one is generated here"
+                " and printed with the result so the data can be decrypted later"
+                if generated_iv is not None else
+                "CBC starts from the IV given on the command line"],
+               vin="random" if generated_iv is not None else "given",
+               vout=fmt_hex(iv))
     if decrypt:
-        plain = unpad(block_crypt(data, algo, key, mode, iv, True), bs, padding)
+        padded_plain = block_crypt(data, algo, key, mode, iv, True)
+        plain = unpad(padded_plain, bs, padding)
+        if TRACER is not None:
+            _t("Remove the padding",
+               ["scheme %s: the filler bytes the encryptor added are dropped"
+                % padding],
+               vin=fmt_hex(padded_plain), vout=fmt_hex(plain), code=unpad)
         out_fmt = opts.get("out_format", "text")
         result = encode_output(plain, out_fmt)
         shown = result
+        final_bytes = plain
     else:
-        ct = block_crypt(pad(data, bs, padding), algo, key, mode, iv, False)
+        padded = pad(data, bs, padding)
+        if TRACER is not None:
+            nblocks = len(padded) // bs
+            _t("Pad the input to a multiple of %d bytes (%d block%s)"
+                % (bs, nblocks, "" if nblocks == 1 else "s"),
+               ["scheme %s: the cipher needs whole %d-byte blocks"
+                % (padding, bs),
+                "%d bytes of padding added" % (len(padded) - len(data))],
+               vin=fmt_hex(data), vout=fmt_hex(padded), code=pad)
+        ct = block_crypt(padded, algo, key, mode, iv, False)
         out_fmt = opts.get("out_format", "hex")
         result = encode_output(ct, out_fmt)
         shown = result
+        final_bytes = ct
+    if TRACER is not None:
+        _t("Encode the result",
+           ["output format %s" % out_fmt],
+           vin=fmt_hex(final_bytes), vout=fmt_text(result), code=encode_output)
     if algo == "des":
         warnings.append(DES_NOTE)
     elif algo == "3des":
@@ -919,8 +1519,15 @@ def interactive():
             opts["input_text"] = fh.read().strip()
     else:
         opts["input_text"] = _ask("Input")
+    opts["explain"] = True
     res = run_job(op, opts)
     print_result(res)
+    if res.get("_steps"):
+        print()
+        if _ask_choice("Show what it did, step by step?", ["yes", "no"]) == 1:
+            code_idx = _ask_choice("Show the code behind each step?",
+                                   ["no", "yes"])
+            print_explanation(res, show_code=code_idx == 2)
 
 
 # ----------------------------------------------------------------------------
@@ -951,6 +1558,10 @@ DESCRIPTION
     ciphers work. Protect real data with AES in CBC mode at minimum,
     preferably an AEAD mode from a vetted library.
 
+    Add --explain to any run to see what the chosen algorithm actually
+    did: one box per stage with the value going in and coming out, joined
+    by arrows. Add --explain-code to print the code behind each stage.
+
 COMMANDS
     encrypt       Encrypt INPUT
     decrypt       Decrypt INPUT
@@ -980,7 +1591,11 @@ BLOCK CIPHER OPTIONS (des, 3des, aes)
 GENERAL OPTIONS
     -f, --file PATH    Read input from a file instead of an argument
     -o, --output PATH  Write the result to a file
-    --json             Machine-readable JSON output
+    --explain          After the result, show what the run did stage by
+                       stage: a box per step with the value going in and
+                       out, joined by arrows
+    --explain-code     With --explain, also print the code behind each step
+    --json             Machine-readable JSON output (the trace is included)
     --no-color         Disable colored output
     -v, --version      Version
     -h, --help         This help
@@ -995,6 +1610,8 @@ EXAMPLES
         --mode cbc --iv <iv-from-encrypt> --in-format base64 "<blob>"
     echo "top secret" | scarcipher encrypt --algo des \\
         --key 133457799bbcdff1 --mode ecb
+    scarcipher encrypt --algo aes --key 000102030405060708090a0b0c0d0e0f \\
+        --mode cbc --explain "meet me at midnight"
 """
 
 LIST_TEXT = """\
@@ -1006,6 +1623,9 @@ hill       --matrix (invertible mod 26)            educational, broken
 des        --key (8 bytes), --mode, IV for CBC     broken, educational
 3des       --key (16/24 bytes), --mode, IV for CBC deprecated
 aes        --key (16/24/32 bytes), --mode, IV CBC  current standard
+
+Every run can show its stages: add --explain, and --explain-code to see
+the code behind each one. In the wizard you are asked after the result.
 """
 
 
@@ -1042,6 +1662,10 @@ def build_parser():
         sp.add_argument("-o", "--output", default="")
         sp.add_argument("--json", action="store_true")
         sp.add_argument("--no-color", action="store_true")
+        sp.add_argument("--explain", action="store_true",
+                        help="after the result, show what the run did step by step")
+        sp.add_argument("--explain-code", action="store_true",
+                        help="with --explain, also print the code behind each step")
     for name in ("interactive", "list", "test"):
         sp = sub.add_parser(name)
         sp.add_argument("--no-color", action="store_true")
@@ -1118,7 +1742,9 @@ def main(argv=None):
             "shift": args.shift, "keyword": args.keyword, "ij": args.ij,
             "key": args.key, "key_format": args.key_format,
             "keybits": args.keybits, "mode": args.mode,
-            "padding": args.padding, "in_format": args.in_format}
+            "padding": args.padding, "in_format": args.in_format,
+            "explain": bool(args.explain or args.explain_code),
+            "explain_code": bool(args.explain_code)}
     try:
         if args.out_format:
             opts["out_format"] = args.out_format
@@ -1131,10 +1757,12 @@ def main(argv=None):
         err(str(e))
         return 2
     if args.json:
-        res = dict(res)
+        res = {k: v for k, v in res.items() if not k.startswith("_")}
         print(json.dumps(res, indent=2))
     else:
         print_result(res)
+        if opts.get("explain"):
+            print_explanation(res, show_code=bool(args.explain_code))
     if args.output:
         try:
             with open(args.output, "w", encoding="utf-8") as fh:

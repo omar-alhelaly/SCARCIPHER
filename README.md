@@ -15,16 +15,16 @@ Playfair, Hill, DES, 3DES, AES, RSA and every hash here are implemented
 from scratch and verified against the official FIPS / NIST / RFC vectors.
 
 > **Warning:** Caesar, Playfair and Hill are historical ciphers, DES is
-> broken (56-bit key) and ECB mode leaks patterns. MD5 and SHA-1 are
-> broken, and a fast hash is the wrong tool for a password. SCARCIPHER
+> broken (56-bit key) and ECB mode leaks patterns, and a fast hash is the
+> wrong tool for a password. SCARCIPHER
 > exists to *learn* how this all works. Protect real data with AES in CBC
 > mode at minimum, and for production systems use a vetted AEAD library.
 
 ## Features
 
 - **Seven ciphers**: Caesar, Playfair, Hill, DES, 3DES (2-key and 3-key EDE), AES (128/192/256) and RSA
-- **Seven hashes**: MD5, SHA-1, SHA-256, SHA-512, SHA3-256, BLAKE2b and HMAC-SHA256
-- **RSA the whole way**: key generation, PKCS#1 v1.5 and OAEP-SHA256 encryption, and PKCS#1 v1.5 signatures over MD5, SHA-1 or SHA-256
+- **Five hashes**: SHA-256, SHA-512, SHA3-256, BLAKE2b and HMAC-SHA256
+- **RSA the whole way**: key generation, PKCS#1 v1.5 and OAEP-SHA256 encryption, and PKCS#1 v1.5 signatures over SHA-256
 - **Hash audit**: after any hash, the tool explains how that hash leaks, how it is cracked and looked up in rainbow tables, and the fix. `scarcipher audit <digest>` proves it with a local rainbow-table lookup
 - **Interactive wizard**: asks what you want to do (encrypt, decrypt, hash), then the algorithm, then exactly the inputs that job needs
 - **Full flags mode**: everything scriptable, `--json` output, stdin and file input
@@ -62,7 +62,7 @@ The wizard asks:
 
 1. **Encrypt, decrypt or hash?**
 2. **Which algorithm?** (Caesar / Playfair / Hill / DES / 3DES / AES / RSA,
-   or one of the seven hashes)
+   or one of the five hashes)
 3. **The inputs that algorithm needs** - the shift for Caesar, the keyword
    and I/J rule for Playfair, the key matrix for Hill (checked for you),
    the key and mode for DES/3DES/AES, the key file and padding for RSA, or
@@ -93,8 +93,8 @@ scarcipher verify --key-file key.json --sig <signature> "release v1.2.0"
 
 scarcipher hash --algo sha256 "hello"
 scarcipher hash --algo sha256 --random-salt --explain "hunter2"
-scarcipher hash --algo md5 --audit "hunter2"
-scarcipher audit 5f4dcc3b5aa765d61d8327deb882cf99
+scarcipher hash --algo sha256 --audit "hunter2"
+scarcipher audit 5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8
 
 scarcipher list     # what each algorithm needs
 scarcipher test     # known-answer tests vs official vectors
@@ -118,7 +118,7 @@ scarcipher decrypt --algo rsa --key-file key.json --in-format base64 "<ct>"
 ```bash
 scarcipher hash --algo sha256 --explain "hello"
 scarcipher hash --algo sha256 --salt demo --pepper app-secret --audit "hunter2"
-scarcipher audit 5f4dcc3b5aa765d61d8327deb882cf99
+scarcipher audit 5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8
 ```
 
 Every hash run ends with the same four answers:
@@ -215,7 +215,7 @@ advice. No assets, no JavaScript, no network - open it with `file://`.
 | `--mode`, `--iv`, `--padding` | Block mode, IV, padding scheme |
 | `--salt`, `--random-salt`, `--pepper`, `--hmac-key` | Hash salting, peppering and HMAC keys |
 | `--audit` | After hashing, attack the digest with a local rainbow table |
-| `--sig`, `--hash` | Signature to verify, and the hash a signature covers |
+| `--sig` | Signature to verify (signatures are PKCS#1 v1.5 over SHA-256) |
 | `--in-format` / `--out-format` | text, hex or base64 |
 | `-f, --file` / `-o, --output` | Read input from / write result to a file |
 | `--explain` | After the result, show what the run did stage by stage |

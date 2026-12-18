@@ -3,11 +3,10 @@
 SCARCIPHER - Classical & Modern Encryption, Hashing and RSA Toolkit
 
 Pure Python 3 standard library. No dependencies, no network.
-Caesar, Playfair, Hill, DES, 3DES, AES, RSA, MD5, SHA-1, SHA-256, SHA-512,
-SHA3-256, BLAKE2b and HMAC-SHA256 implemented from scratch for education.
-Classical ciphers, DES and ECB mode are INSECURE, MD5 and SHA-1 are broken,
-and a fast hash is the wrong tool for a password: study them, do not protect
-real data with them.
+Caesar, Playfair, Hill, DES, 3DES, AES, RSA, SHA-256, SHA-512, SHA3-256,
+BLAKE2b and HMAC-SHA256 implemented from scratch for education.
+Classical ciphers, DES and ECB mode are INSECURE, and a fast hash is the
+wrong tool for a password: study them, do not protect real data with them.
 Made by Zenoth - https://www.linkedin.com/in/omar-abdulaziz-a092b8373
 """
 
@@ -27,7 +26,7 @@ import sys
 import textwrap
 import time
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 CREDIT = "Made by Zenoth"
 LINKEDIN = "https://www.linkedin.com/in/omar-abdulaziz-a092b8373"
 
@@ -1284,10 +1283,6 @@ def self_test():
     check("AES-128-CBC decrypt",
           block_crypt(bytes.fromhex("7649abac8119b246cee98e9b12e9197d"),
           "aes", cbc_key, "cbc", cbc_iv, True).hex(), cbc_pt.hex())
-    check("MD5 (RFC 1321)", md5(b"abc").hex(),
-          "900150983cd24fb0d6963f7d28e17f72")
-    check("SHA-1 (FIPS 180-4)", sha1(b"abc").hex(),
-          "a9993e364706816aba3e25717850c26c9cd0d89d")
     check("SHA-256 (FIPS 180-4)", sha256(b"abc").hex(),
           "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
     check("SHA-512 (FIPS 180-4)", sha512(b"abc").hex(),
@@ -1316,8 +1311,8 @@ def self_test():
 
 
 # ----------------------------------------------------------------------------
-# Hash functions from scratch: MD5, SHA-1, SHA-256, SHA-512, SHA3-256,
-# BLAKE2b and HMAC-SHA256. Every one is checked against the official
+# Hash functions from scratch: SHA-256, SHA-512, SHA3-256, BLAKE2b and
+# HMAC-SHA256. Every one is checked against the official
 # vectors (run: scarcipher test). Hashing is not encryption: it cannot be
 # undone, and a fast hash is the wrong tool for a password.
 # ----------------------------------------------------------------------------
@@ -1330,10 +1325,6 @@ def _as_bytes(data):
     if isinstance(data, str):
         return data.encode("utf-8")
     return bytes(data)
-
-
-def _rotl32(x, n):
-    return ((x << n) | (x >> (32 - n))) & MASK32
 
 
 def _rotr32(x, n):
@@ -1389,9 +1380,6 @@ _SHA256_K = [_frac_root_bits(p, 3, 32) for p in _PRIMES80[:64]]
 _SHA256_H = [_frac_root_bits(p, 2, 32) for p in _PRIMES80[:8]]
 _SHA512_K = [_frac_root_bits(p, 3, 64) for p in _PRIMES80]
 _SHA512_H = [_frac_root_bits(p, 2, 64) for p in _PRIMES80[:8]]
-_MD5_K = [int(abs(math.sin(i + 1)) * 4294967296.0) & MASK32 for i in range(64)]
-_MD5_S = ([7, 12, 17, 22] * 4 + [5, 9, 14, 20] * 4
-          + [4, 11, 16, 23] * 4 + [6, 10, 15, 21] * 4)
 
 
 def _hash_trace_open(label, data, padded, block, code=None):
@@ -1422,91 +1410,6 @@ def _hash_trace_digest(digest, size_bytes):
 def _state_hex(words, bits):
     w = bits // 4
     return " ".join(("%0*x" % (w, x)) for x in words)
-
-
-def md5(data):
-    """MD5 (RFC 1321). Broken: collisions are trivial, never use it."""
-    data = _as_bytes(data)
-    padded = _md_pad(data, 64, 8, "little")
-    n = _hash_trace_open("MD5", data, padded, 64, code=md5)
-    state = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476]
-    for i in range(n):
-        block = padded[i * 64:(i + 1) * 64]
-        words = list(struct.unpack("<16I", block))
-        a, b, c, d = state
-        first = None
-        for r in range(64):
-            if r < 16:
-                f = (b & c) | (~b & d)
-                g = r
-            elif r < 32:
-                f = (d & b) | (~d & c)
-                g = (5 * r + 1) % 16
-            elif r < 48:
-                f = b ^ c ^ d
-                g = (3 * r + 5) % 16
-            else:
-                f = c ^ (b | (~d & MASK32))
-                g = (7 * r) % 16
-            f = (f + a + _MD5_K[r] + words[g]) & MASK32
-            if r == 0:
-                first = "round 1: F(b,c,d)=%08x, word %d, T=%08x, rotate %d" % (
-                    f & MASK32, g, _MD5_K[r], _MD5_S[r])
-            a, d, c, b = d, c, b, (b + _rotl32(f, _MD5_S[r])) & MASK32
-        state = [(state[0] + a) & MASK32, (state[1] + b) & MASK32,
-                 (state[2] + c) & MASK32, (state[3] + d) & MASK32]
-        if TRACER is not None and i == 0:
-            _t("Compress block 1 of %d" % n,
-               ["64 rounds of add / rotate / nonlinear mix",
-                first,
-                "the 128-bit state is carried into the next block"],
-               vin=fmt_hex(block), vout=_state_hex(state, 32), code=md5)
-    digest = struct.pack("<4I", *state)
-    _hash_trace_digest(digest, 16)
-    return digest
-
-
-def sha1(data):
-    """SHA-1 (FIPS 180-4). Collisions are practical: do not use it."""
-    data = _as_bytes(data)
-    padded = _md_pad(data, 64, 8)
-    n = _hash_trace_open("SHA-1", data, padded, 64, code=sha1)
-    state = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0]
-    for i in range(n):
-        block = padded[i * 64:(i + 1) * 64]
-        w = list(struct.unpack(">16I", block))
-        for r in range(16, 80):
-            w.append(_rotl32(w[r - 3] ^ w[r - 8] ^ w[r - 14] ^ w[r - 16], 1))
-        a, b, c, d, e = state
-        first = None
-        for r in range(80):
-            if r < 20:
-                f = (b & c) | (~b & d)
-                k = 0x5A827999
-            elif r < 40:
-                f = b ^ c ^ d
-                k = 0x6ED9EBA1
-            elif r < 60:
-                f = (b & c) | (b & d) | (c & d)
-                k = 0x8F1BBCDC
-            else:
-                f = b ^ c ^ d
-                k = 0xCA62C1D6
-            temp = (_rotl32(a, 5) + (f & MASK32) + e + k + w[r]) & MASK32
-            if r == 0:
-                first = "round 1: W[0]=%08x, K=%08x, rotl(a,5)=%08x" % (
-                    w[0], k, _rotl32(a, 5))
-            e, d, c, b, a = d, c, _rotl32(b, 30), a, temp
-        state = [(x + y) & MASK32 for x, y in
-                 zip(state, (a, b, c, d, e))]
-        if TRACER is not None and i == 0:
-            _t("Compress block 1 of %d" % n,
-               ["80 rounds; the message schedule expands 16 words into 80",
-                first],
-               vin=fmt_hex(block), vout=_state_hex(state, 32), code=sha1)
-    digest = b"".join(x.to_bytes(4, "big") for x in state)
-    _hash_trace_digest(digest, 20)
-    return digest
 
 
 def sha256(data):
@@ -1791,8 +1694,6 @@ def hmac_sha256(key, data):
 
 
 HASH_ALGOS = {
-    "md5": {"fn": md5, "size": 16, "block": 64, "family": "Merkle-Damgard"},
-    "sha1": {"fn": sha1, "size": 20, "block": 64, "family": "Merkle-Damgard"},
     "sha256": {"fn": sha256, "size": 32, "block": 64,
                "family": "Merkle-Damgard"},
     "sha512": {"fn": sha512, "size": 64, "block": 128,
@@ -1802,8 +1703,7 @@ HASH_ALGOS = {
     "hmac-sha256": {"fn": None, "size": 32, "block": 64, "family": "keyed"},
 }
 
-HASH_NAMES = ["md5", "sha1", "sha256", "sha512", "sha3-256", "blake2b",
-              "hmac-sha256"]
+HASH_NAMES = ["sha256", "sha512", "sha3-256", "blake2b", "hmac-sha256"]
 
 
 def hash_bytes(algo, data, key=None):
@@ -1823,8 +1723,8 @@ def hash_bytes(algo, data, key=None):
 # ----------------------------------------------------------------------------
 
 HASH_LABEL = {
-    "md5": "MD5", "sha1": "SHA-1", "sha256": "SHA-256", "sha512": "SHA-512",
-    "sha3-256": "SHA3-256", "blake2b": "BLAKE2b", "hmac-sha256": "HMAC-SHA256",
+    "sha256": "SHA-256", "sha512": "SHA-512", "sha3-256": "SHA3-256",
+    "blake2b": "BLAKE2b", "hmac-sha256": "HMAC-SHA256",
 }
 
 
@@ -1833,23 +1733,6 @@ def hash_label(algo):
 
 
 HASH_INFO = {
-    "md5": {
-        "status": "BROKEN",
-        "bits": 128,
-        "gpu": 100e9,
-        "mode": "0",
-        "verdict": "collisions take seconds, and it is the fastest hash to "
-                   "brute-force (about 100 billion guesses per second on one "
-                   "modern GPU)",
-    },
-    "sha1": {
-        "status": "BROKEN",
-        "bits": 160,
-        "gpu": 50e9,
-        "mode": "100",
-        "verdict": "chosen-prefix collisions are practical (SHAttered, 2017), "
-                   "so it no longer proves integrity, and it is still fast",
-    },
     "sha256": {
         "status": "OK for integrity, WEAK for passwords",
         "bits": 256,
@@ -1908,9 +1791,9 @@ DUMP_PATHS = [
 
 LOOKUP_PATHS = [
     "rainbow tables: precomputed chains of password -> hash. Free tables "
-    "cover MD5 and NTLM up to 8 characters; bigger ones are terabytes",
+    "cover NTLM up to 8 characters; bigger ones are terabytes",
     "online lookup services: crackstation.net (billions of hashes), "
-    "hashes.com, md5decrypt.net, cmd5.com",
+    "hashes.com, and similar lookup services",
     "wordlists and rules: rockyou.txt (14 million real passwords), SecLists, "
     "weakpass, plus hashcat rules that add years, capitals and leetspeak",
     "GPU tools: hashcat and john the ripper, on a rented cloud GPU for a few "
@@ -2037,23 +1920,11 @@ DEMO_WORDS = [
     "1q2w3e", "123qwe", "qwertyui", "123456a", "a123456", "654321a",
 ]
 
-AUDIT_SPACES = {
-    "md5": ["md5"],
-    "sha1": ["sha1"],
-    "sha256": ["sha256", "sha3-256"],
-    "sha512": ["sha512", "blake2b"],
-    "sha3-256": ["sha3-256", "sha256"],
-    "blake2b": ["blake2b", "sha512"],
-    "hmac-sha256": ["hmac-sha256"],
-}
-
-
 def detect_hash_algo(digest_hex):
     """Guess which algorithm produced a digest from its length."""
     n = len(digest_hex)
-    return {32: ["md5"], 40: ["sha1"], 56: ["sha224"],
-            64: ["sha256", "sha3-256", "blake2b-256"],
-            96: ["sha384"], 128: ["sha512", "blake2b"]}.get(n, [])
+    return {64: ["sha256", "sha3-256"],
+            128: ["sha512", "blake2b"]}.get(n, [])
 
 
 def _demo_candidates(limit=20000):
@@ -2533,20 +2404,17 @@ def rsa_decrypt(key, ct, padding="pkcs1"):
     return msg
 
 
-SIG_DIGEST_INFO = {
-    "md5": "3020300c06082a864886f70d020505000410",
-    "sha1": "3021300906052b0e03021a05000414",
-    "sha256": "3031300d060960864801650304020105000420",
-}
-SIG_HASH = {"md5": md5, "sha1": sha1, "sha256": sha256}
+# PKCS#1 v1.5 signatures here cover SHA-256 only.
+SIG_DIGEST_INFO = {"sha256": "3031300d060960864801650304020105000420"}
+SIG_HASH = {"sha256": sha256}
 
 
 def rsa_sign(key, msg, hash_name="sha256"):
-    """PKCS#1 v1.5 signature: sign the hash, not the message."""
+    """PKCS#1 v1.5 signature over SHA-256: sign the hash, not the message."""
     if not key.get("_private"):
         raise ValueError("signing needs the private key file")
     if hash_name not in SIG_DIGEST_INFO:
-        raise ValueError("signing hash must be md5, sha1 or sha256")
+        raise ValueError("RSA signatures here cover SHA-256 only")
     k = _rsa_byte_len(key)
     digest = SIG_HASH[hash_name](msg)
     _t("Hash the message",
@@ -2578,6 +2446,8 @@ def rsa_sign(key, msg, hash_name="sha256"):
 def rsa_verify(key, msg, signature, hash_name="sha256"):
     """Check a PKCS#1 v1.5 signature with the public key."""
     k = _rsa_byte_len(key)
+    if hash_name not in SIG_DIGEST_INFO:
+        raise ValueError("RSA signatures here cover SHA-256 only")
     if len(signature) != k:
         raise ValueError("the signature must be %d bytes (%d hex chars), "
                          "not %d" % (k, k * 2, len(signature)))
@@ -2885,10 +2755,6 @@ def _run_hash_inner(algo, opts):
            "format": "hex", "hash_bits": len(digest) * 8,
            "salt": salt or None, "peppered": bool(pepper),
            "hmac_keyed": algo == "hmac-sha256", "warnings": warnings}
-    if algo in ("md5", "sha1"):
-        warnings.append("%s is broken for collision resistance: never use it "
-                        "for signatures, certificates or integrity checks"
-                        % algo.upper())
     return res
 
 
@@ -3150,13 +3016,11 @@ def _ask_choice(prompt, choices, default="1"):
 def _interactive_hash():
     idx = _ask_choice(
         "Pick a hash:",
-        ["MD5       (broken, collisions in seconds)",
-         "SHA-1     (broken, collisions are practical)",
-         "SHA-256   (fine for integrity, default)",
+        ["SHA-256   (fine for integrity, default)",
          "SHA-512   (fine for integrity)",
          "SHA3-256  (sponge construction)",
          "BLAKE2b   (fast, modern)",
-         "HMAC-SHA256 (keyed)"], "3")
+         "HMAC-SHA256 (keyed)"], "1")
     algo = HASH_NAMES[idx - 1]
     opts = {}
     if algo == "hmac-sha256":
@@ -3312,8 +3176,8 @@ def interactive():
 HELP_TEXT = """\
 NAME
     scarcipher - classical & modern encryption, hashing and RSA toolkit
-    (Caesar, Playfair, Hill, DES, 3DES, AES, RSA, MD5, SHA-1, SHA-256,
-    SHA-512, SHA3-256, BLAKE2b, HMAC-SHA256) for learning and labs.
+    (Caesar, Playfair, Hill, DES, 3DES, AES, RSA, SHA-256, SHA-512,
+    SHA3-256, BLAKE2b, HMAC-SHA256) for learning and labs.
 
 SYNOPSIS
     scarcipher                          interactive wizard
@@ -3387,11 +3251,11 @@ RSA OPTIONS (--algo rsa, sign, verify)
     --bits N           rsa-keygen size [2048]; 512 is the minimum, for
                        practice only
     --sig HEX          The signature to check (verify)
-    --hash NAME        Signature hash: sha256 (default) | sha1 | md5
+                       Signatures are PKCS#1 v1.5 over SHA-256
 
 HASH OPTIONS (hash)
-    --algo NAME        md5 | sha1 | sha256 | sha512 | sha3-256 | blake2b |
-                       hmac-sha256  [sha256]
+    --algo NAME        sha256 | sha512 | sha3-256 | blake2b | hmac-sha256
+                       [sha256]
     --hmac-key SECRET  Key for hmac-sha256 (32 random bytes)
     --salt SALT        Hash salt || password; use a unique salt per user
     --random-salt      Generate a 16-byte random salt and print it
@@ -3450,8 +3314,6 @@ aes        --key (16/24/32 bytes), --mode, IV CBC  current standard
 rsa        --key-file (rsa-keygen), --rsa-padding  current standard
 
 hash       --algo, optional --salt/--pepper        one way, not encryption
-  md5       128 bits                               BROKEN (collisions)
-  sha1      160 bits                               BROKEN (collisions)
   sha256    256 bits                               fine for integrity
   sha512    512 bits                               fine for integrity
   sha3-256  256 bits                               fine for integrity
@@ -3560,8 +3422,6 @@ def build_parser():
         sp.add_argument("input", nargs="?")
         sp.add_argument("--key-file", default="")
         sp.add_argument("--sig", default="")
-        sp.add_argument("--hash", dest="sign_hash",
-                        choices=["md5", "sha1", "sha256"], default="sha256")
         sp.add_argument("--in-format", choices=["text", "hex", "base64"],
                         default="text")
         sp.add_argument("-f", "--file", default="")
@@ -3688,7 +3548,7 @@ def _cmd_sign(args):
         text = _read_input(args)
         opts = {"input_text": text, "in_format": args.in_format,
                 "key_file": args.key_file, "sig": args.sig,
-                "sign_hash": args.sign_hash, "out_format": "hex",
+                "out_format": "hex",
                 "explain": bool(args.explain or args.explain_code
                                 or args.html),
                 "explain_code": bool(args.explain_code or args.html)}

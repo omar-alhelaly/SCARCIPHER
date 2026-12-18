@@ -30,14 +30,6 @@ def run(*a):
 
 
 class TestHashVectors(unittest.TestCase):
-    def test_md5(self):
-        for data in CASES:
-            self.assertEqual(sc.md5(data), hashlib.md5(data).digest())
-
-    def test_sha1(self):
-        for data in CASES:
-            self.assertEqual(sc.sha1(data), hashlib.sha1(data).digest())
-
     def test_sha256(self):
         for data in CASES:
             self.assertEqual(sc.sha256(data), hashlib.sha256(data).digest())
@@ -100,31 +92,27 @@ class TestHashTrace(unittest.TestCase):
                          hashlib.sha256(b"abc|pw").hexdigest())
 
     def test_pepper_warns_on_a_fast_hash(self):
-        res = sc.run_hash("md5", {"input_text": "pw", "pepper": "s3cret"})
+        res = sc.run_hash("sha256", {"input_text": "pw", "pepper": "s3cret"})
         self.assertTrue(any("pepper" in w for w in res["warnings"]))
-
-    def test_md5_and_sha1_carry_a_broken_warning(self):
-        for algo in ("md5", "sha1"):
-            res = sc.run_hash(algo, {"input_text": "x"})
-            self.assertTrue(any("broken" in w for w in res["warnings"]))
 
 
 class TestAudit(unittest.TestCase):
     def test_detects_by_length(self):
-        self.assertEqual(sc.detect_hash_algo("a" * 32), ["md5"])
-        self.assertEqual(sc.detect_hash_algo("a" * 40), ["sha1"])
         self.assertIn("sha256", sc.detect_hash_algo("a" * 64))
+        self.assertIn("sha3-256", sc.detect_hash_algo("a" * 64))
         self.assertIn("sha512", sc.detect_hash_algo("a" * 128))
+        self.assertEqual(sc.detect_hash_algo("a" * 32), [])
+        self.assertEqual(sc.detect_hash_algo("a" * 40), [])
 
     def test_cracks_a_common_password(self):
-        digest = hashlib.md5(b"password").hexdigest()
+        digest = hashlib.sha256(b"password").hexdigest()
         res = sc.run_audit(digest)
-        self.assertEqual(res["algorithm"], "md5")
+        self.assertEqual(res["algorithm"], "sha256")
         self.assertTrue(res["cracked"])
         self.assertEqual(res["plaintext"], "password")
 
     def test_a_salted_password_is_not_in_the_table(self):
-        digest = hashlib.md5(b"9f2c1a|password").hexdigest()
+        digest = hashlib.sha256(b"9f2c1a|password").hexdigest()
         res = sc.run_audit(digest)
         self.assertFalse(res["cracked"])
 
@@ -151,13 +139,13 @@ class TestHashCli(unittest.TestCase):
         self.assertNotIn("_steps", data)
 
     def test_audit_command_cracks(self):
-        r = run("audit", hashlib.md5(b"123456").hexdigest(), "--no-color")
+        r = run("audit", hashlib.sha256(b"123456").hexdigest(), "--no-color")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("CRACKED", r.stdout)
         self.assertIn("123456", r.stdout)
 
     def test_hash_with_audit_prints_the_fix(self):
-        r = run("hash", "--algo", "md5", "--audit", "--no-color", "123456")
+        r = run("hash", "--algo", "sha256", "--audit", "--no-color", "123456")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("rainbow", r.stdout.lower())
         self.assertIn("The fix", r.stdout)

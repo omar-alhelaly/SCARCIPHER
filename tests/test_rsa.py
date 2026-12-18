@@ -175,11 +175,6 @@ class TestSignatures(unittest.TestCase):
         sig = sc.rsa_sign(KEY, b"m")
         self.assertFalse(sc.rsa_verify(other, b"m", sig))
 
-    def test_sha1_and_md5_hashes_work(self):
-        for name in ("sha1", "md5"):
-            sig = sc.rsa_sign(KEY, b"m", name)
-            self.assertTrue(sc.rsa_verify(KEY, b"m", sig, name))
-
 
 class TestRsaTrace(unittest.TestCase):
     def test_encrypt_trace(self):

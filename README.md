@@ -8,28 +8,32 @@
 /____/\____/_/  |_/_/ |_|\____/___/_/   /_/ /_/_____/_/ |_|
 ```
 
-**Classical & modern encryption/decryption toolkit for learning and labs.**
+**Classical & modern cryptography toolkit for learning and labs.**
 
 Pure Python 3 standard library. No dependencies, no network. Caesar,
-Playfair, Hill, DES, 3DES and AES are all implemented from scratch and
-verified against the official FIPS/NIST test vectors.
+Playfair, Hill, DES, 3DES, AES, RSA and every hash here are implemented
+from scratch and verified against the official FIPS / NIST / RFC vectors.
 
 > **Warning:** Caesar, Playfair and Hill are historical ciphers, DES is
-> broken (56-bit key) and ECB mode leaks patterns. SCARCIPHER exists to
-> *learn* how ciphers work. Protect real data with AES in CBC mode at
-> minimum, and for production systems use a vetted AEAD library.
+> broken (56-bit key) and ECB mode leaks patterns. MD5 and SHA-1 are
+> broken, and a fast hash is the wrong tool for a password. SCARCIPHER
+> exists to *learn* how this all works. Protect real data with AES in CBC
+> mode at minimum, and for production systems use a vetted AEAD library.
 
 ## Features
 
-- **Six ciphers**: Caesar, Playfair, Hill, DES, 3DES (2-key and 3-key EDE) and AES (128/192/256)
-- **Interactive wizard**: asks encrypt or decrypt, then the algorithm, then exactly the inputs that algorithm needs
+- **Seven ciphers**: Caesar, Playfair, Hill, DES, 3DES (2-key and 3-key EDE), AES (128/192/256) and RSA
+- **Seven hashes**: MD5, SHA-1, SHA-256, SHA-512, SHA3-256, BLAKE2b and HMAC-SHA256
+- **RSA the whole way**: key generation, PKCS#1 v1.5 and OAEP-SHA256 encryption, and PKCS#1 v1.5 signatures over MD5, SHA-1 or SHA-256
+- **Hash audit**: after any hash, the tool explains how that hash leaks, how it is cracked and looked up in rainbow tables, and the fix. `scarcipher audit <digest>` proves it with a local rainbow-table lookup
+- **Interactive wizard**: asks what you want to do (encrypt, decrypt, hash), then the algorithm, then exactly the inputs that job needs
 - **Full flags mode**: everything scriptable, `--json` output, stdin and file input
-- **DES / 3DES / AES from scratch**: AES S-boxes computed in GF(2^8), verified with FIPS-197 and SP 800-38A vectors (`scarcipher test`)
+- **From scratch**: AES S-boxes computed in GF(2^8), SHA constants derived from the square and cube roots of the primes, Keccak-f[1600], BLAKE2b, Miller-Rabin primes and CRT RSA. All checked against the official vectors (`scarcipher test`)
 - **Block modes**: ECB and CBC, with random IV generation for CBC encryption
 - **Padding**: PKCS#7, zeros, or none
-- **Flexible encodings**: keys and data as text, hex or base64; text keys padded/truncated with a warning in the docs
+- **Flexible encodings**: keys and data as text, hex or base64
 - **Hill key validation**: checks the key matrix is invertible mod 26 before encrypting
-- **Step-by-step explanation**: `--explain` draws what the chosen algorithm actually did as boxes joined by arrows, one box per stage with the value going in and out, and `--explain-code` prints the code behind each stage
+- **Step-by-step explanation**: `--explain` draws what the algorithm actually did as boxes joined by arrows, `--explain-code` prints the code behind each stage, and `--html report.html` writes the same run as one page that opens in a browser
 
 ## Install on Kali Linux
 
@@ -56,50 +60,82 @@ scarcipher
 
 The wizard asks:
 
-1. **Encrypt or decrypt?**
-2. **Which algorithm?** (Caesar / Playfair / Hill / DES / 3DES / AES)
-3. **The inputs that algorithm needs** - e.g. the shift for Caesar, the
-   keyword and I/J rule for Playfair, the key matrix for Hill (with an
-   invertibility check), and for DES/3DES/AES the key, key format,
-   block mode (ECB/CBC), IV, padding and input/output encoding.
-4. **After the result**, whether to show the step-by-step explanation and
-   the code behind each step.
+1. **Encrypt, decrypt or hash?**
+2. **Which algorithm?** (Caesar / Playfair / Hill / DES / 3DES / AES / RSA,
+   or one of the seven hashes)
+3. **The inputs that algorithm needs** - the shift for Caesar, the keyword
+   and I/J rule for Playfair, the key matrix for Hill (checked for you),
+   the key and mode for DES/3DES/AES, the key file and padding for RSA, or
+   the salt and pepper for a hash.
+4. **After the result**, whether to show the step-by-step explanation, the
+   code behind each step, the rainbow-table audit (for a hash) and an HTML
+   report.
 
 Scripted examples:
 
 ```bash
 scarcipher encrypt --algo caesar --shift 3 "HELLO"
-scarcipher decrypt --algo caesar --shift 3 "KHOOR"
-
-scarcipher encrypt --algo playfair --keyword MONARCHY "Hide the gold"
-scarcipher decrypt --algo playfair --keyword MONARCHY --ij i "BFCKPDFIMPBZ"
-
+scarcipher decrypt --algo playfair --keyword MONARCHY "GATLMZCLRQXA"
 scarcipher encrypt --algo hill --matrix "6,24,1;13,16,10;20,17,15" "ACT"
-scarcipher decrypt --algo hill --matrix "6,24,1;13,16,10;20,17,15" "POH"
 
 scarcipher encrypt --algo des --key 133457799bbcdff1 --mode ecb "top secret"
-scarcipher encrypt --algo 3des --key-format text --key "my secret passphrase" \
-    --mode cbc --out-format base64 "hello 3des"
-
 scarcipher encrypt --algo aes --key 000102030405060708090a0b0c0d0e0f \
     --mode cbc --out-format base64 "meet me at midnight"
 scarcipher decrypt --algo aes --key 000102030405060708090a0b0c0d0e0f \
     --mode cbc --iv <iv-printed-by-encrypt> --in-format base64 "<blob>"
 
-echo "piped input" | scarcipher encrypt --algo aes --key-format text \
-    --key hunter2 --keybits 128
+scarcipher rsa-keygen --bits 2048 -o key.json
+scarcipher encrypt --algo rsa --key-file key.json --out-format base64 \
+    "meet me at midnight"
+scarcipher decrypt --algo rsa --key-file key.json --in-format base64 "<ct>"
+scarcipher sign   --key-file key.json "release v1.2.0"
+scarcipher verify --key-file key.json --sig <signature> "release v1.2.0"
+
+scarcipher hash --algo sha256 "hello"
+scarcipher hash --algo sha256 --random-salt --explain "hunter2"
+scarcipher hash --algo md5 --audit "hunter2"
+scarcipher audit 5f4dcc3b5aa765d61d8327deb882cf99
 
 scarcipher list     # what each algorithm needs
 scarcipher test     # known-answer tests vs official vectors
 ```
 
+## RSA
+
+```bash
+scarcipher rsa-keygen --bits 2048 -o key.json     # mode 600, prints the public half
+scarcipher encrypt --algo rsa --key-file key.json --out-format base64 "secret"
+scarcipher decrypt --algo rsa --key-file key.json --in-format base64 "<ct>"
+```
+
+- A **private** key file holds both halves, so it can encrypt, decrypt and sign. Share only the public half (`rsa-keygen` prints it, and it is the same file with the private fields removed).
+- `--rsa-padding pkcs1` is PKCS#1 v1.5 (the default), `oaep` is OAEP with SHA-256 (needs a 1024-bit key or bigger), and `raw` is textbook RSA: deterministic and malleable, for demonstration only.
+- Decryption uses the CRT (two half-size exponentiations) and the trace shows both.
+- Interoperates with OpenSSL in both directions: an OpenSSL `pkeyutl` ciphertext decrypts here, ours decrypts there, and our signatures pass `openssl dgst -verify`.
+
+## Hashing, and what a hash does not protect you from
+
+```bash
+scarcipher hash --algo sha256 --explain "hello"
+scarcipher hash --algo sha256 --salt demo --pepper app-secret --audit "hunter2"
+scarcipher audit 5f4dcc3b5aa765d61d8327deb882cf99
+```
+
+Every hash run ends with the same four answers:
+
+1. **How the hash gets out of the database**: SQL injection, a leaked backup, an exposed replica, logs and `.env` files, malware or an insider, and then combolists that circulate for years.
+2. **How it is turned back into the password**: rainbow tables, online lookup services (crackstation, hashes.com), wordlists with rules (rockyou, SecLists), GPU tools (hashcat, john), and for NTLM the pass-the-hash shortcut.
+3. **How long a full keyspace takes** on one GPU for that algorithm, computed from its real hashcat speed.
+4. **The fix**, in the order that matters: a unique **salt** per user (kills rainbow tables), a **pepper** kept outside the database (a dump alone is not enough), and a **slow KDF** - bcrypt cost 12+, scrypt N=2^15, or Argon2id 64 MiB - which is the only thing that makes guessing expensive. Plus constant-time comparison, rate limiting, MFA, a breached-password check, and migrating old rows on login.
+
+`scarcipher audit <digest>` does not just talk: it identifies the algorithm by the digest length, builds a small rainbow table in memory, and looks the digest up in it. That is why `--salt` matters.
+
 ## Explain every step
 
-Add `--explain` to any encrypt or decrypt run and the tool draws what the
-algorithm did, stage by stage, underneath the result: one box per stage
-with the value going in and coming out, joined by arrows. The trace is
-recorded while the real run happens, so the values are the ones that were
-actually used, not a written-up example.
+Add `--explain` to any run and the tool draws what the algorithm did,
+stage by stage: one box per stage with the value going in and coming out,
+joined by arrows. The trace is recorded while the real run happens, so the
+values are the ones that were actually used, not a written-up example.
 
 ```bash
 scarcipher encrypt --algo caesar --shift 3 --explain "HELLO"
@@ -129,26 +165,14 @@ algorithm : CAESAR   operation : encrypt
 │       H  7 +3 = 10 -> K                                              │
 │       E  4 +3 = 7 -> H                                               │
 │       L  11 +3 = 14 -> O                                             │
-│       L  11 +3 = 14 -> O                                             │
 │       O  14 +3 = 17 -> R                                             │
-│ out : "KHOOR"  (5 chars)                                             │
-└──────────────────────────────────────────────────────────────────────┘
-                                   ▼
-┌─ 4. Hand back the result ────────────────────────────────────────────┐
-│ in  : letters                                                        │
-│       the output is plain letters, so nothing is encoded             │
 │ out : "KHOOR"  (5 chars)                                             │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
 `--explain-code` prints the code behind each stage as well, taken from the
 function that does the work (`caesar()`, `_des_block()`,
-`aes_encrypt_block()`, ...):
-
-```bash
-scarcipher encrypt --algo des --key 133457799bbcdff1 --mode ecb \
-    --explain-code "01234567"
-```
+`aes_encrypt_block()`, `_modexp()`, `sha256()`, ...).
 
 What each algorithm shows:
 
@@ -159,32 +183,44 @@ What each algorithm shows:
 | Hill | matrix check and determinant, inverse matrix for decryption, letters to numbers, padding, the matrix multiplication per block |
 | DES | key schedule and K1/K2/K16, IP, the first Feistel round in full (expansion, XOR, S-boxes, P), rounds 2-16, IP^-1 |
 | 3DES | the three passes (E with K1, D with K2, E with K3) and their intermediate values |
-| AES | key expansion, AddRoundKey 0, round 1 step by step (SubBytes, ShiftRows, MixColumns, AddRoundKey), rounds 2..Nr-1, the final round |
+| AES | key expansion, AddRoundKey 0, round 1 step by step, rounds 2..Nr-1, the final round |
 | ECB / CBC | every block, and for CBC the XOR with the IV or with the previous ciphertext block |
+| RSA | the key, the padding block, the square-and-multiply count, and on decrypt the CRT halves |
+| Hashes | read, pad (Merkle-Damgard or pad10*1), split into blocks, the compression function with round 1's numbers, the final digest |
+| HMAC | key preparation, the inner hash, the outer hash |
 
-Only the first block is traced inside, so a long message stays readable;
-the later blocks get one box each. `--json` includes the same trace as
-`trace` and the drawn diagram as `diagram`, so the explanation can be
-consumed by a script.
+Only the first block is traced inside, so a long message stays readable.
+
+## HTML report
+
+```bash
+scarcipher hash --algo sha256 --explain-code --html report.html "hello"
+```
+
+One self-contained page: the result, the whole diagram as cards joined by
+arrows, the code behind each step, and for a hash the whole security
+advice. No assets, no JavaScript, no network - open it with `file://`.
 
 ## Options
 
 | Option | Meaning |
 |---|---|
-| `--algo` | caesar, playfair, hill, des, 3des or aes |
+| `--algo` | caesar, playfair, hill, des, 3des, aes, rsa (or a hash name for `hash`) |
 | `--shift` | Caesar shift, 1-25 |
-| `--keyword` | Playfair keyword |
-| `--ij` | Playfair I/J merge rule: `i` (J becomes I, default) or `j` |
-| `--matrix` | Hill key matrix, e.g. `"6,24,1;13,16,10;20,17,15"` (checked invertible mod 26) |
-| `--key`, `--key-format` | Key as hex (exact length), text (padded/truncated) or base64 |
-| `--keybits` | AES key size for text keys: 128, 192 or 256 |
-| `--mode` | `ecb` or `cbc` (default cbc) |
-| `--iv` | IV in hex for CBC; a random IV is generated when omitted on encrypt |
-| `--padding` | `pkcs7` (default), `zeros` or `none` |
+| `--keyword`, `--ij` | Playfair keyword and I/J merge rule |
+| `--matrix` | Hill key matrix, e.g. `"6,24,1;13,16,10;20,17,15"` |
+| `--key`, `--key-format`, `--keybits` | Symmetric key as hex (exact length), text or base64 |
+| `--key-file` | RSA key file written by `rsa-keygen` |
+| `--rsa-padding` | `pkcs1` (default), `oaep`, `raw` |
+| `--mode`, `--iv`, `--padding` | Block mode, IV, padding scheme |
+| `--salt`, `--random-salt`, `--pepper`, `--hmac-key` | Hash salting, peppering and HMAC keys |
+| `--audit` | After hashing, attack the digest with a local rainbow table |
+| `--sig`, `--hash` | Signature to verify, and the hash a signature covers |
 | `--in-format` / `--out-format` | text, hex or base64 |
 | `-f, --file` / `-o, --output` | Read input from / write result to a file |
-| `--explain` | After the result, show what the run did stage by stage as boxes joined by arrows |
+| `--explain` | After the result, show what the run did stage by stage |
 | `--explain-code` | With `--explain`, also print the code behind each stage |
+| `--html PATH` | Write the whole run as a page that opens in a browser |
 | `--json` | Machine-readable output (includes the trace and the diagram) |
 | `--no-color` | Disable colored output |
 | `-v, --version` | Version |
@@ -196,11 +232,10 @@ python3 -m unittest discover -s tests -v
 scarcipher test
 ```
 
-Covers Caesar, Playfair and Hill round trips plus the official DES
-(FIPS 46-3), 3DES and AES (FIPS-197, SP 800-38A CBC) known-answer
-vectors, and `tests/test_explain.py` checks the step trace: every
-algorithm records one, the recorded values chain into the real result,
-and the diagram stays a rectangle.
+- `tests/test_scarcipher.py`, `tests/test_scarcipher_round2.py` - classical round trips and the official DES (FIPS 46-3), 3DES and AES (FIPS-197, SP 800-38A) vectors
+- `tests/test_explain.py` - the step trace: every algorithm records one, the values chain into the real result, the diagram stays a rectangle
+- `tests/test_hash.py` - every hash against `hashlib` and `hmac` at the padding boundaries, the trace, the audit and the HTML escaping
+- `tests/test_rsa.py` - key generation, PKCS#1 v1.5 / OAEP / raw round trips, signatures, corrupt keys, and the CLI
 
 ## Sample data
 
@@ -213,9 +248,10 @@ scarcipher encrypt --algo aes --key-format text --key "kali linux" -f samples/pl
 ## Ethics
 
 SCARCIPHER is a learning utility for cryptography courses, CTFs and
-authorized lab work. Only encrypt or decrypt data you own or are
-allowed to handle.
+authorized lab work. Only encrypt, decrypt, hash or sign data you own or
+are allowed to handle. The audit command is for your own hashes and for
+training ranges.
 
 ## Author
 
-Made by **Zenoth** — [LinkedIn](https://www.linkedin.com/in/omar-abdulaziz-a092b8373)
+Made by **Zenoth** - [LinkedIn](https://www.linkedin.com/in/omar-abdulaziz-a092b8373)

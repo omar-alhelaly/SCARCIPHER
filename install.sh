@@ -64,7 +64,7 @@ fi
 
 # 5. self test against official vectors
 if "$DEST/scarcipher" test --no-color >/dev/null 2>&1; then
-    echo -e "${GREY}[+] known-answer tests passed (FIPS/NIST vectors)${RESET}"
+    echo -e "${GREY}[+] known-answer tests passed (FIPS/NIST/RFC vectors)${RESET}"
 else
     echo -e "${RED}[!] self test failed${RESET}"
     exit 1

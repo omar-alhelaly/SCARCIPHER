@@ -54,6 +54,15 @@ $SUDO cp "$SRC_DIR/scarcipher.py" "$DEST/scarcipher"
 $SUDO chmod +x "$DEST/scarcipher"
 echo -e "${GREY}[+] installed ${DEST}/scarcipher${RESET}"
 
+# 3b. steganography module (scarcipher steg ...)
+if [[ -f "$SRC_DIR/steg.py" ]]; then
+    $SUDO cp "$SRC_DIR/steg.py" "$DEST/steg.py"
+    echo -e "${GREY}[+] installed ${DEST}/steg.py${RESET}"
+else
+    echo -e "${RED}[!] steg.py not found next to scarcipher.py${RESET}"
+    echo -e "${RED}    \`scarcipher steg\` will not work without it${RESET}"
+fi
+
 # 4. verify
 if "$DEST/scarcipher" --version >/dev/null 2>&1; then
     echo -e "${GREY}[+] sanity check passed:${RESET} $("$DEST/scarcipher" --version)"
